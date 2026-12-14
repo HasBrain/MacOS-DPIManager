@@ -19,6 +19,9 @@ struct ContentView: View {
     @State private var displayFilter: String = ""
     @State private var customWidth: String = ""
     @State private var customHeight: String = ""
+    @State private var nativeWidth: String = ""
+    @State private var nativeHeight: String = ""
+    @State private var isEditingNative = false
 
     private let resolutions = [
         "1920x1080",
@@ -96,6 +99,9 @@ struct ContentView: View {
             if selectedDisplay == nil {
                 selectedDisplay = newValue.first
             }
+        }
+        .onChange(of: selectedDisplay) { _, _ in
+            resetNativeToDetected()
         }
         .alert(isPresented: $showAlert) {
             Alert(
@@ -344,6 +350,8 @@ struct ContentView: View {
 
             customRow
                 .padding(.top, 4)
+
+            nativeRow
         }
     }
 
@@ -400,6 +408,90 @@ struct ContentView: View {
         }
         .onChange(of: customWidth)  { _, _ in syncCustomResolution() }
         .onChange(of: customHeight) { _, _ in syncCustomResolution() }
+    }
+
+    private var nativeRow: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 7) {
+                Image(systemName: "display")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(textTertiary)
+
+                if isEditingNative {
+                    customSizeField(placeholder: "Width", text: $nativeWidth)
+
+                    Text("×")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textTertiary)
+
+                    customSizeField(placeholder: "Height", text: $nativeHeight)
+
+                    iconButton("checkmark", help: "Done", action: finishEditingNative)
+                } else {
+                    Text(nativeWidth.isEmpty ? "Not set" : "\(nativeWidth) × \(nativeHeight)")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(nativeWidth.isEmpty ? textTertiary : textPrimary)
+
+                    iconButton("pencil", help: "Edit") { isEditingNative = true }
+                    if !nativeWidth.isEmpty {
+                        iconButton("xmark.circle", help: "Clear") {
+                            nativeWidth = ""
+                            nativeHeight = ""
+                        }
+                    }
+                    if nativeWidth != detectedNative.width || nativeHeight != detectedNative.height {
+                        iconButton("arrow.counterclockwise", help: "Reset to detected", action: resetNativeToDetected)
+                    }
+                }
+
+                Text("Panel resolution")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(textTertiary)
+
+                Spacer()
+            }
+
+            Text("The monitor's physical pixels, detected from the display. Written to the override so macOS offers HiDPI modes of the right shape and sends the monitor its native signal. Clear it to let macOS guess.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// The selected display's detected native size, as field text.
+    private var detectedNative: (width: String, height: String) {
+        guard let size = selectedDisplay?.nativeSize else { return ("", "") }
+        return ("\(size.width)", "\(size.height)")
+    }
+
+    private func resetNativeToDetected() {
+        (nativeWidth, nativeHeight) = detectedNative
+        isEditingNative = false
+    }
+
+    private func finishEditingNative() {
+        do {
+            let size = try DisplayManager.parseNativeSize(width: nativeWidth, height: nativeHeight)
+            nativeWidth = size.map { "\($0.width)" } ?? ""
+            nativeHeight = size.map { "\($0.height)" } ?? ""
+            isEditingNative = false
+        } catch {
+            alertMessage = error.localizedDescription
+            alertIsError = true
+            showAlert = true
+        }
+    }
+
+    private func iconButton(_ systemName: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(textSecondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
     }
 
     private func customSizeField(placeholder: String, text: Binding<String>) -> some View {
@@ -575,11 +667,22 @@ struct ContentView: View {
 
         let finalResolution = customResolution.isEmpty ? resolution : customResolution
 
+        let nativeSize: PixelSize?
+        do {
+            nativeSize = action == "enable" ? try DisplayManager.parseNativeSize(width: nativeWidth, height: nativeHeight) : nil
+        } catch {
+            alertMessage = error.localizedDescription
+            alertIsError = true
+            showAlert = true
+            return
+        }
+
         isProcessing = true
         displayManager.applySettings(
             display: display,
             action: action,
             resolution: finalResolution,
+            nativeSize: nativeSize,
             icon: icon
         ) { success, message in
             isProcessing = false
