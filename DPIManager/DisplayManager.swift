@@ -268,9 +268,14 @@ class DisplayManager: ObservableObject {
     private func disableHiDPI(display: Display) throws {
         let targetDir = "/Library/Displays/Contents/Resources/Overrides"
         let displayDir = "\(targetDir)/DisplayVendorID-\(display.vendorID)"
-        
+        let displayFile = "\(displayDir)/DisplayProductID-\(display.productID)"
+
+        // Remove only this display's override; other displays from the same
+        // vendor share the directory. rmdir leaves it in place if it isn't empty.
         let removeScript = """
-        rm -rf "\(displayDir)"
+        set -e
+        rm -f "\(displayFile)"
+        rmdir "\(displayDir)" 2>/dev/null || true
         """
         
         try executeShellCommand(removeScript)
