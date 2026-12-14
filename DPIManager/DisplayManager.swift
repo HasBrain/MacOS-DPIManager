@@ -60,7 +60,8 @@ class DisplayManager: ObservableObject {
                 vendorID: String(format: "%04x", vendorID),
                 productID: String(format: "%04x", productID),
                 name: name,
-                isAppleSilicon: DisplayManager.isAppleSiliconMac
+                isAppleSilicon: DisplayManager.isAppleSiliconMac,
+                nativeSize: nativeSize(displayID: displayID)
             )
 
             displays.append(display)
@@ -111,6 +112,47 @@ class DisplayManager: ObservableObject {
             service = IOIteratorNext(servicePortIterator)
         }
         IOObjectRelease(servicePortIterator)
+        return nil
+    }
+
+    /// The panel's native resolution: the larger of the EDID preferred timing and
+    /// the mode macOS flags as native. Either can be too small: macOS sometimes
+    /// guesses a smaller native size, and an EDID timing can't describe widths
+    /// above 4095 (5K panels list a smaller timing there).
+    private func nativeSize(displayID: CGDirectDisplayID) -> PixelSize? {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+        let modes = CGDisplayCopyAllDisplayModes(displayID, options) as? [CGDisplayMode] ?? []
+        let nativeModes = modes
+            .filter { $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 }
+            .map { PixelSize(width: UInt32($0.pixelWidth), height: UInt32($0.pixelHeight)) }
+        let candidates = nativeModes + [edidPreferredSize(displayID: displayID)].compactMap { $0 }
+        return candidates.max { $0.area < $1.area }
+    }
+
+    /// The preferred timing from the display's EDID in the IORegistry: "EDID" on
+    /// Apple Silicon (IOPortTransportStateDisplayPort), "IODisplayEDID" on Intel.
+    private func edidPreferredSize(displayID: CGDirectDisplayID) -> PixelSize? {
+        let vendor = CGDisplayVendorNumber(displayID)
+        let product = CGDisplayModelNumber(displayID)
+        let serial = CGDisplaySerialNumber(displayID)
+
+        for key in ["EDID", "IODisplayEDID"] {
+            var iterator = io_iterator_t()
+            let matching = ["IOPropertyExistsMatch": key] as CFDictionary
+            guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { continue }
+            defer { IOObjectRelease(iterator) }
+
+            while case let service = IOIteratorNext(iterator), service != 0 {
+                defer { IOObjectRelease(service) }
+                guard let data = IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                        .takeRetainedValue() as? Data,
+                      let edid = EDID(data),
+                      edid.vendorID == vendor, edid.productID == product,
+                      serial == 0 || edid.serialNumber == serial,
+                      let size = edid.preferredSize else { continue }
+                return size
+            }
+        }
         return nil
     }
 
@@ -186,11 +228,11 @@ class DisplayManager: ObservableObject {
 
 
 
-    func applySettings(display: Display, action: String, resolution: String, icon: String, completion: @escaping (Bool, String) -> Void) {
+    func applySettings(display: Display, action: String, resolution: String, nativeSize: PixelSize?, icon: String, completion: @escaping (Bool, String) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 if action == "enable" {
-                    try self.enableHiDPI(display: display, resolution: resolution, icon: icon)
+                    try self.enableHiDPI(display: display, resolution: resolution, nativeSize: nativeSize, icon: icon)
                     DispatchQueue.main.async {
                         completion(true, "HiDPI enabled for \(display.name). Please reboot to apply changes. You may uninstall this app.")
                     }
@@ -208,7 +250,7 @@ class DisplayManager: ObservableObject {
         }
     }
     
-    private func enableHiDPI(display: Display, resolution: String, icon: String) throws {
+    private func enableHiDPI(display: Display, resolution: String, nativeSize: PixelSize?, icon: String) throws {
         let targetDir = "/Library/Displays/Contents/Resources/Overrides"
         let displayDir = "\(targetDir)/DisplayVendorID-\(display.vendorID)"
         let displayFile = "\(displayDir)/DisplayProductID-\(display.productID)"
@@ -217,6 +259,7 @@ class DisplayManager: ObservableObject {
             vendorID: UInt32(display.vendorID, radix: 16) ?? 0,
             productID: UInt32(display.productID, radix: 16) ?? 0,
             sizes: try Self.parseResolutions(resolution),
+            nativeSize: nativeSize,
             targetDefaultPPMM: 10.0699301
         )
 
@@ -260,6 +303,18 @@ class DisplayManager: ObservableObject {
         try executeShellCommand(removeScript)
     }
     
+    /// The native size typed into the UI, or nil when both fields are empty.
+    static func parseNativeSize(width: String, height: String) throws -> PixelSize? {
+        let width = width.trimmingCharacters(in: .whitespacesAndNewlines)
+        let height = height.trimmingCharacters(in: .whitespacesAndNewlines)
+        if width.isEmpty && height.isEmpty { return nil }
+        guard let w = UInt32(width), let h = UInt32(height),
+              (1...16384).contains(w), (1...16384).contains(h) else {
+            throw NSError(domain: "HiDPI", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid native resolution. Enter a width and height between 1 and 16384, or leave both empty."])
+        }
+        return PixelSize(width: w, height: h)
+    }
+
     /// Workspace sizes for a preset name or a list of custom WIDTHxHEIGHT sizes.
     static func parseResolutions(_ resolution: String) throws -> [PixelSize] {
         var resolutionArray: [String] = []
