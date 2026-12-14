@@ -54,11 +54,13 @@ class DisplayManager: ObservableObject {
 
             let name = getDisplayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
 
+            // Unpadded lowercase hex, as in macOS's own override paths
+            // (DisplayVendorID-472/DisplayProductID-eaa, not DisplayVendorID-0472).
             let display = Display(
                 id: "\(vendorID)-\(productID)",
                 index: index,
-                vendorID: String(format: "%04x", vendorID),
-                productID: String(format: "%04x", productID),
+                vendorID: String(vendorID, radix: 16),
+                productID: String(productID, radix: 16),
                 name: name,
                 isAppleSilicon: DisplayManager.isAppleSiliconMac
             )
