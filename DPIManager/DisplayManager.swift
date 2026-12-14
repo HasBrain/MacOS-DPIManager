@@ -213,28 +213,12 @@ class DisplayManager: ObservableObject {
         let displayDir = "\(targetDir)/DisplayVendorID-\(display.vendorID)"
         let displayFile = "\(displayDir)/DisplayProductID-\(display.productID)"
 
-        // Generate resolution data
-        let resolutionData = try generateResolutionData(resolution: resolution)
-
-        // Create the display override plist content
-        let plistContent = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-            <dict>
-                <key>DisplayProductID</key>
-                <integer>\(Int(display.productID, radix: 16) ?? 0)</integer>
-                <key>DisplayVendorID</key>
-                <integer>\(Int(display.vendorID, radix: 16) ?? 0)</integer>
-                <key>scale-resolutions</key>
-                <array>
-        \(resolutionData)
-                </array>
-                <key>target-default-ppmm</key>
-                <real>10.0699301</real>
-            </dict>
-        </plist>
-        """
+        let override = DisplayOverride(
+            vendorID: UInt32(display.vendorID, radix: 16) ?? 0,
+            productID: UInt32(display.productID, radix: 16) ?? 0,
+            sizes: try Self.parseResolutions(resolution),
+            targetDefaultPPMM: 10.0699301
+        )
 
         // Write the plist to a private per-invocation temp directory (mode 0700).
         // Path is intentionally clean (no spaces / parens) so the elevated shell can read it.
@@ -248,7 +232,7 @@ class DisplayManager: ObservableObject {
         defer { try? FileManager.default.removeItem(at: workDir) }
 
         let tempFile = workDir.appendingPathComponent("override.plist").path
-        try plistContent.write(to: URL(fileURLWithPath: tempFile), atomically: true, encoding: .utf8)
+        try override.xmlData().write(to: URL(fileURLWithPath: tempFile), options: .atomic)
 
         // Combine all privileged shell commands into one script
         let fullScript = """
@@ -276,7 +260,8 @@ class DisplayManager: ObservableObject {
         try executeShellCommand(removeScript)
     }
     
-    private func generateResolutionData(resolution: String) throws -> String {
+    /// Workspace sizes for a preset name or a list of custom WIDTHxHEIGHT sizes.
+    static func parseResolutions(_ resolution: String) throws -> [PixelSize] {
         var resolutionArray: [String] = []
         
         // Handle custom resolution input (can be multiple resolutions separated by spaces or commas)
@@ -320,33 +305,15 @@ class DisplayManager: ObservableObject {
             }
         }
         
-        var dataEntries: [String] = []
-        
-        for res in resolutionArray {
+        return resolutionArray.compactMap { res in
             let components = res.split(separator: "x")
             guard components.count == 2,
-                  let width = Int(components[0]),
-                  let height = Int(components[1]) else {
-                continue
+                  let width = UInt32(components[0]),
+                  let height = UInt32(components[1]) else {
+                return nil
             }
-            
-            // Generate HiDPI data (double the resolution)
-            let hidpiWidth = width * 2
-            let hidpiHeight = height * 2
-            
-            // Convert to hex and create base64 encoded data
-            let widthHex = String(format: "%08x", hidpiWidth)
-            let heightHex = String(format: "%08x", hidpiHeight)
-            let hexString = widthHex + heightHex
-            
-            if let data = Data(hex: hexString) {
-                let base64String = data.base64EncodedString()
-                dataEntries.append("                <data>\(base64String)AAAAB</data>")
-                dataEntries.append("                <data>\(base64String)AAAABACAAAA==</data>")
-            }
+            return PixelSize(width: width, height: height)
         }
-        
-        return dataEntries.joined(separator: "\n")
     }
     
     private func executeShellCommand(_ command: String) throws {
@@ -389,24 +356,5 @@ class DisplayManager: ObservableObject {
             let output = String(data: data, encoding: .utf8) ?? "Unknown error"
             throw NSError(domain: "HiDPI", code: Int(process.terminationStatus), userInfo: [NSLocalizedDescriptionKey: output])
         }
-    }
-}
-
-// Extension to create Data from hex string
-extension Data {
-    init?(hex: String) {
-        let len = hex.count / 2
-        var data = Data(capacity: len)
-        var index = hex.startIndex
-        for _ in 0..<len {
-            let nextIndex = hex.index(index, offsetBy: 2)
-            if let b = UInt8(hex[index..<nextIndex], radix: 16) {
-                data.append(b)
-            } else {
-                return nil
-            }
-            index = nextIndex
-        }
-        self = data
     }
 }
