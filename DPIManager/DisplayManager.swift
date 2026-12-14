@@ -54,13 +54,17 @@ class DisplayManager: ObservableObject {
 
             let name = getDisplayName(displayID: displayID) ?? "Display \(CGDisplayPixelsWide(displayID))x\(CGDisplayPixelsHigh(displayID))"
 
+            // Two monitors of the same model share vendor and product IDs, so
+            // identify each by its display ID.
             let display = Display(
-                id: "\(vendorID)-\(productID)",
+                id: "\(displayID)",
                 index: index,
                 vendorID: String(format: "%04x", vendorID),
                 productID: String(format: "%04x", productID),
                 name: name,
-                isAppleSilicon: DisplayManager.isAppleSiliconMac
+                isAppleSilicon: DisplayManager.isAppleSiliconMac,
+                isBuiltin: CGDisplayIsBuiltin(displayID) != 0,
+                isMain: CGDisplayIsMain(displayID) != 0
             )
 
             displays.append(display)

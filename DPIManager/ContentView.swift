@@ -89,12 +89,12 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             if selectedDisplay == nil {
-                selectedDisplay = displayManager.displays.first
+                selectedDisplay = defaultSelection(in: displayManager.displays)
             }
         }
         .onChange(of: displayManager.displays) { _, newValue in
             if selectedDisplay == nil {
-                selectedDisplay = newValue.first
+                selectedDisplay = defaultSelection(in: newValue)
             }
         }
         .alert(isPresented: $showAlert) {
@@ -184,8 +184,8 @@ struct ContentView: View {
                         .padding(.vertical, 24)
                         .frame(maxWidth: .infinity)
                 } else {
-                    ForEach(Array(filteredDisplays.enumerated()), id: \.element.id) { idx, display in
-                        displayRow(display: display, isMain: idx == 0)
+                    ForEach(filteredDisplays) { display in
+                        displayRow(display: display)
                     }
                 }
             }
@@ -194,7 +194,13 @@ struct ContentView: View {
         }
     }
 
-    private func displayRow(display: Display, isMain: Bool) -> some View {
+    /// External displays first: overrides are for them, and the built-in panel
+    /// is often the main display, which the list shows first.
+    private func defaultSelection(in displays: [Display]) -> Display? {
+        displays.first { !$0.isBuiltin } ?? displays.first
+    }
+
+    private func displayRow(display: Display) -> some View {
         let isActive = selectedDisplay?.id == display.id
         return Button(action: { selectedDisplay = display }) {
             HStack(spacing: 9) {
@@ -215,7 +221,7 @@ struct ContentView: View {
 
                 Spacer(minLength: 0)
 
-                if isMain {
+                if display.isMain {
                     Text("MAIN")
                         .font(.system(size: 8.5, weight: .bold))
                         .tracking(0.5)
